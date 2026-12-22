@@ -1,4 +1,4 @@
-"""Unit tests for sequence loading, leakage-free splitting, and bidirectional masking."""
+"""Unit tests for sequence loading, leakage-free splitting, masking, ProtGPT2 formatting, and corpus bias audit."""
 from __future__ import annotations
 
 import pathlib
@@ -6,8 +6,10 @@ import random
 import tempfile
 import unittest
 
+from src.analyze_corpus_bias import compute_corpus_stats
 from src.data_utils import (
     deduplicate_and_split,
+    format_protgpt2_sequence,
     load_sequences,
     mask_random_ratio,
     mask_span_sequence,
@@ -44,6 +46,24 @@ class TestDataUtils(unittest.TestCase):
         masked_span = mask_span_sequence(seq, n_spans=5, max_span_len=4, rng=random.Random(7))
         self.assertGreaterEqual(masked_span.count("<mask>"), 5)
         self.assertNotEqual(masked_span, seq)
+
+    def test_protgpt2_native_wrapping(self) -> None:
+        seq = "A" * 65
+        formatted = format_protgpt2_sequence(seq, line_width=60)
+        lines = formatted.splitlines()
+        self.assertEqual(lines[0], "<|endoftext|>")
+        self.assertEqual(len(lines[1]), 60)
+        self.assertEqual(len(lines[2]), 5)
+        self.assertEqual(lines[3], "<|endoftext|>")
+
+    def test_corpus_bias_stats(self) -> None:
+        seqs = ["EEEEKKWW", "EEEEKKWW", "DDDDKKKK"]  # 1 duplicate -> 2 unique
+        stats = compute_corpus_stats(seqs)
+        self.assertEqual(stats["n_raw"], 3)
+        self.assertEqual(stats["n_unique"], 2)
+        self.assertAlmostEqual(stats["dup_rate"], 1 / 3, places=4)
+        self.assertAlmostEqual(stats["aa_pct"]["W"], 12.5, places=4)
+        self.assertLess(stats["gravy"], 0.0)
 
 
 if __name__ == "__main__":

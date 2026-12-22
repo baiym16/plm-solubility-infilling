@@ -21,7 +21,11 @@ python3 -m src.train_t5_infilling \
   --stage both \
   --mask-mode random \
   --mask-ratio 0.15 \
-  --pretrain-epochs 30 \
+  --max-seq-length 1024 \
+  --max-length 1024 \
+  --pretrain-epochs 15 \
   --infill-epochs 15 \
+  --pretrain-lr 3e-4 \
+  --infill-lr 1e-4 \
   --batch-size 16 \
   --seed 42

@@ -103,3 +103,11 @@ def mask_random_ratio(
     for idx in gen.sample(range(len(chars)), n_mask):
         chars[idx] = mask_token
     return "".join(chars)
+
+
+def format_protgpt2_sequence(sequence: str, *, line_width: int = 60) -> str:
+    """Format an amino-acid sequence in ProtGPT2's native 60-aa line-wrapped FASTA style."""
+    clean = "".join(sequence.split()).upper()
+    wrapped = "\n".join(clean[i : i + line_width] for i in range(0, len(clean), line_width))
+    return f"<|endoftext|>\n{wrapped}\n<|endoftext|>"
+

@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Autoregressive ProtGPT2 baseline for solubility-corpus and target-family fine-tuning.
 
-Provides the two-stage causal language modelling baseline evaluated prior to
-adopting bidirectional T5 infilling:
+Provides the two-stage causal language modelling baseline evaluated alongside
+bidirectional T5 infilling:
 - Stage 1 (`--mode chaperone`): Fine-tune `nferruz/ProtGPT2` on a deduplicated
   high-solubility molecular chaperone corpus.
 - Stage 2 (`--mode target`): Further adapt on a target enzyme family across a
   hyperparameter grid of epochs and learning rates and sample candidate sequences.
 
-Empirically, unidirectional autoregressive decoding proved ill-suited to
-targeted solubility redesign of an existing enzyme scaffold, motivating the
-bidirectional masked-infilling formulation in `src/train_t5_infilling.py`.
+Implementation notes:
+- Formats sequences in ProtGPT2's native 60-aa FASTA line-wrapped convention
+  (`<|endoftext|>\\n...\\n<|endoftext|>`) to preserve pretraining BPE tokenisation.
+- Defaults to conservative full-fine-tuning learning rates (`2e-5`) with warmup
+  and gradient clipping to mitigate catastrophic forgetting on the 738M-parameter model.
 """
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ from transformers import (
     TrainingArguments,
 )
 
-from src.data_utils import deduplicate_and_split, load_sequences
+from src.data_utils import deduplicate_and_split, format_protgpt2_sequence, load_sequences
 
 
 def seed_everything(seed: int) -> None:
@@ -39,19 +41,21 @@ def seed_everything(seed: int) -> None:
 
 
 class CausalSequenceDataset(Dataset):
-    """Block-tokenised causal LM dataset avoiding deprecated TextDataset."""
+    """Causal LM dataset using ProtGPT2's native 60-aa line-wrapped FASTA formatting."""
 
-    def __init__(self, sequences: list[str], tokenizer, max_length: int = 1024) -> None:
+    def __init__(self, sequences: list[str], tokenizer, max_length: int = 1024, line_width: int = 60) -> None:
         self.sequences = sequences
         self.tokenizer = tokenizer
         self.max_length = max_length
+        self.line_width = line_width
 
     def __len__(self) -> int:
         return len(self.sequences)
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+        formatted = format_protgpt2_sequence(self.sequences[idx], line_width=self.line_width)
         encoded = self.tokenizer(
-            f"<|endoftext|>{self.sequences[idx]}<|endoftext|>",
+            formatted,
             truncation=True,
             max_length=self.max_length,
             return_tensors="pt",
@@ -74,7 +78,7 @@ def generate_sequences(
     tokenizer = AutoTokenizer.from_pretrained(tokenizer_name, padding_side="left")
     tokenizer.pad_token = tokenizer.eos_token
     model = AutoModelForCausalLM.from_pretrained(str(model_dir))
-    inputs = tokenizer("<|endoftext|>", return_tensors="pt", padding=True)
+    inputs = tokenizer("<|endoftext|>\n", return_tensors="pt", padding=True)
     outputs = model.generate(
         **inputs,
         pad_token_id=tokenizer.pad_token_id,
@@ -86,7 +90,8 @@ def generate_sequences(
         num_return_sequences=num_sequences,
         eos_token_id=tokenizer.eos_token_id,
     )
-    return tokenizer.batch_decode(outputs, skip_special_tokens=True)
+    decoded = tokenizer.batch_decode(outputs, skip_special_tokens=True)
+    return ["".join(seq.split()) for seq in decoded]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -97,9 +102,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--data-files", nargs="+", type=pathlib.Path, required=True)
     parser.add_argument("--output-dir", type=pathlib.Path, default=pathlib.Path("outputs/protgpt2"))
     parser.add_argument("--epochs", nargs="+", type=int, default=[5])
-    parser.add_argument("--lrs", nargs="+", type=float, default=[1e-4])
+    parser.add_argument("--lrs", nargs="+", type=float, default=[2e-5], help="Learning rate(s); default 2e-5 for 738M full fine-tuning.")
     parser.add_argument("--batch-size", type=int, default=4)
-    parser.add_argument("--train-ratio", type=float, default=0.8)
+    parser.add_argument("--train-ratio", type=float, default=0.9)
     parser.add_argument("--sample-count", type=int, default=20, help="Number of sequences to sample in target mode.")
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args(argv)
@@ -134,8 +139,9 @@ def main(argv: list[str] | None = None) -> int:
                     eval_strategy="epoch",
                     save_total_limit=2,
                     learning_rate=lr,
-                    weight_decay=0.001,
-                    warmup_ratio=0.03,
+                    weight_decay=0.01,
+                    warmup_ratio=0.05,
+                    max_grad_norm=1.0,
                     seed=args.seed,
                 ),
                 data_collator=collator,

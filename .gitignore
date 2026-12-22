@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Large protein sequence corpora & checkpoints
+data/
+data0312/
+*.fasta
+*.fa
+*.txt
+!requirements.txt
+protgpt2*/
+t5-pretrain*/
+t5-fillin*/
+results/
+logs/
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.safetensors
+
+# OS
+.DS_Store
+Thumbs.db
